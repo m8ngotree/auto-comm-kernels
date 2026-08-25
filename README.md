@@ -6,7 +6,8 @@ Workspace repo for studying [ParallelKernelBench](https://github.com/togethercom
 
 - [`papers/parallelkernelbench.pdf`](papers/parallelkernelbench.pdf) — Chan, Paek, Guo, Arora, Fu. *ParallelKernelBench: Can LLMs Write Fast Multi-GPU Kernels?* Stanford/Together AI/UCSD, 2026.
 - [`papers/hawkeye.pdf`](papers/hawkeye.pdf) — Tschand, Ramakrishnan, Ingare, Guo, Ma, Wan, Arora, Mirhoseini, Reddi. *Hawkeye: Hardware-Aware GPU Kernel Optimization with Minimal Supervision.* Harvard/Stanford/Together AI/Caltech, 2026.
-- [`papers/applying-hawkeye-to-pkb.md`](papers/applying-hawkeye-to-pkb.md) — analysis of both papers against the actual PKB codebase: how Hawkeye's taxonomy method maps onto PKB's existing agentic harness (`kernelgen/generate_kernel_agent.py`), a proposed taxonomy shape (transfer-mechanism columns × optimization-strategy rows), what's missing in PKB's current prompt structure per Hawkeye's own ablations, and where the analogy strains.
+- [`papers/applying-hawkeye-to-pkb.md`](papers/applying-hawkeye-to-pkb.md) — analysis of both papers against the actual PKB codebase: how Hawkeye's taxonomy method maps onto PKB's existing agentic harness (`kernelgen/generate_kernel_agent.py`), the proposed taxonomy (7 rows, no columns — PKB's own Appendix G rules out architecture as a column axis), what's missing in PKB's current prompt structure per Hawkeye's own ablations, and where the analogy strains.
+- [`papers/taxonomy-study-guide.md`](papers/taxonomy-study-guide.md) — self-contained per-row study packets (context + real code + questions) for learning the concepts behind each of the 7 taxonomy rows, meant to be used in a separate chat.
 
 ## What PKB is
 
