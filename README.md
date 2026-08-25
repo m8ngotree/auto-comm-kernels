@@ -1,6 +1,12 @@
 # auto-comm-kernels
 
-Workspace repo for studying [ParallelKernelBench](https://github.com/togethercomputer/ParallelKernelBench) (PKB), cloned locally at [`ParallelKernelBench/`](ParallelKernelBench) (git-ignored here since it's tracked by its own upstream history — pull it directly with `git -C ParallelKernelBench pull`).
+Workspace repo for studying [ParallelKernelBench](https://github.com/togethercomputer/ParallelKernelBench) (PKB), cloned locally at [`ParallelKernelBench/`](ParallelKernelBench) (git-ignored here since it's tracked by its own upstream history — pull it directly with `git -C ParallelKernelBench pull`), plus the papers behind the effort to apply Hawkeye's taxonomy-of-unit-tests method to hillclimb it — see [`papers/`](papers).
+
+## Papers
+
+- [`papers/parallelkernelbench.pdf`](papers/parallelkernelbench.pdf) — Chan, Paek, Guo, Arora, Fu. *ParallelKernelBench: Can LLMs Write Fast Multi-GPU Kernels?* Stanford/Together AI/UCSD, 2026.
+- [`papers/hawkeye.pdf`](papers/hawkeye.pdf) — Tschand, Ramakrishnan, Ingare, Guo, Ma, Wan, Arora, Mirhoseini, Reddi. *Hawkeye: Hardware-Aware GPU Kernel Optimization with Minimal Supervision.* Harvard/Stanford/Together AI/Caltech, 2026.
+- [`papers/applying-hawkeye-to-pkb.md`](papers/applying-hawkeye-to-pkb.md) — analysis of both papers against the actual PKB codebase: how Hawkeye's taxonomy method maps onto PKB's existing agentic harness (`kernelgen/generate_kernel_agent.py`), a proposed taxonomy shape (transfer-mechanism columns × optimization-strategy rows), what's missing in PKB's current prompt structure per Hawkeye's own ablations, and where the analogy strains.
 
 ## What PKB is
 
