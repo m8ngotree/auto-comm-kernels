@@ -37,15 +37,41 @@ Every generated kernel across every model uses the two *simplest* transfer mecha
 
 ## Proposed taxonomy shape for PKB
 
-Hawkeye's grid is optimization-strategy × architecture because architecture is PKB's fixed, small, discrete axis in their setting. PKB targets one architecture (H100/Hopper) but has its own fixed, small, discrete axis: **transfer mechanism** (copy engine / SM load-store / TMA / NVLS `multimem`), which PKB's own background section (§2.1, "Transfer Mechanisms") already treats as the four categorical hardware paths. That's the natural column set. Rows become the recurring *optimization strategies* PKB's own qualitative analysis (§6.1) already names:
+Hawkeye's grid is optimization-strategy × architecture because architecture is PKB's fixed, small, discrete axis in their setting. PKB targets one architecture (H100/Hopper) but has its own fixed, small, discrete axis: **transfer mechanism**. That's the natural column set. Rows are the recurring *optimization strategies*. The paper's qualitative section (§6.1) names a handful of these by example, but a handful of vignettes isn't the same as a systematic pass — so before finalizing the shape we grepped every reference problem directly.
 
-1. **Symmetric-buffer P2P setup** — replace NCCL staging with a direct pointer-dereference read via `torch.distributed._symmetric_memory` (already demoed once, minimally, in [`kernelgen/prompts.toml`](../ParallelKernelBench/kernelgen/prompts.toml)'s in-context example)
-2. **Vectorized width selection** — pick 128-bit/`uint4` vs. narrower loads based on runtime buffer alignment (PKB Figure 11 shows a model discovering this unprompted — evidence it's learnable, just not reliably composed with the rest of the stack)
-3. **Producer-consumer stream overlap** — multi-stream pipelining so comm hides behind independent compute
-4. **NVLS `multimem` in-switch reduction** — the near-absent mechanism from the table above
-5. **TMA bulk-async orchestration with mbarrier** — the other near-absent mechanism
-6. **Collective+compute fusion** — e.g. GEMM+AllGather as one kernel (PKB Figure 4 right panel is the worked example of what this buys)
-7. **Warp-shuffle / bitpack reduction fusion** — for irregular ops like the NeMo vocab-logprob and SAM3 IoU kernels PKB highlights as its best "net-new" results
+### Grounding against all 87 problems, not just the paper's examples
+
+Counted which NCCL collective each of the 87 `reference/*.py` files actually calls, and which problems pair communication with real compute (matmul/softmax) in the same reference kernel — a fusion signal:
+
+| Collective family | # of 87 problems | % |
+|---|---|---|
+| `all_to_all` (incl. `_single`) | 35 | 40% |
+| `all_gather` (incl. `_into_tensor`) | 32 | 37% |
+| `all_reduce` | 24 | 28% |
+| `reduce_scatter` | 7 | 8% |
+| `broadcast` | 5 | 6% |
+| point-to-point ring (`isend`/`irecv`/`P2POp`) | 6 | 7% |
+| bare `scatter`/`gather`/`reduce` | ≤3 each | teaching-only (problems 4–6) |
+| **communication paired with real compute** | **36** | **41%** |
+
+Two things this changed versus going off the paper alone:
+
+- **`all_gather` is the largest single bucket (32), bigger than `all_reduce` (24).** The paper's prose examples lean on all-reduce-flavored intuition (it's problem 1, the running example throughout); a taxonomy built from that alone would under-weight the actual largest pattern.
+- **The ring/point-to-point pattern (6 problems: ring attention 54–58, boundary exchange 71) is architecturally distinct and has zero worked examples anywhere in the repo.** It's a loop of paired sends/receives with double-buffering, not one collective call. The repo's own [`kernelgen/`](../ParallelKernelBench/kernelgen) directory already ships example kernels for all-reduce and all-to-all (`solutions_ex_allreduce.py`, `solutions_ex_alltoall.py`, plus ParallelKittens variants of each) but nothing for all-gather (despite being the biggest bucket) or for the ring pattern — a gap invisible from the paper's text alone.
+
+### Columns: transfer mechanism
+
+PKB's own background section (§2.1) names three fundamentally separate hardware paths — copy engine (CE), TMA, and SM load/store (LSA) — and treats NVLS `multimem` as a *special mode* of LSA rather than a fourth distinct mechanism. Its own results table (Figure 5) nonetheless measures `multimem` as a separate column from LSA, because in practice they behave very differently: only `multimem` routes through the NVSwitch chip to get switch-side in-network reduction, so a broadcast-and-add to 8 peers doesn't cost any one GPU 8x the writes. We follow Figure 5's practical 4-way split (CE / LSA / TMA / `multimem`) rather than the background section's 3-way hardware taxonomy, since the row we care about most (in-switch reduction, below) is exactly the thing that distinction is tracking.
+
+### Rows: recurring optimization strategies, revised
+
+1. **Symmetric-buffer P2P setup & lifecycle** — allocate/rendezvous/cache the peer-addressable buffer handle. Foundational; every non-CE-only kernel needs it. Already demoed once, minimally, in [`kernelgen/prompts.toml`](../ParallelKernelBench/kernelgen/prompts.toml)'s in-context example.
+2. **Gather/scatter pull-pattern via SM load/store** — each thread computes its own source peer + index and pulls directly, replacing the reference's stage-then-copy `all_gather`/`reduce_scatter` shape. Targets the *largest* bucket (all-gather family, 32/87). PKB's own Figure 13 (Ulysses kernel) is a worked example of exactly this.
+3. **Vectorized width selection** — pick 128-bit/`uint4` vs. narrower loads based on runtime buffer alignment. PKB's Figure 11 shows a model discovering this unprompted — evidence it's learnable, just not reliably composed with the rest of the stack.
+4. **Ring/neighbor P2P exchange with double buffering** — the pattern with zero existing worked examples (§ above). Targets ring-attention + boundary-exchange (6/87), and is the single highest-value gap to fill first since it's both a real chunk of the benchmark and completely unrepresented in current context.
+5. **NVLS `multimem` in-switch reduction** — targets the all-reduce/broadcast-shaped bucket (24 + 5 = 29/87, ~33%). Near-absent in generated kernels per Figure 5's table (0–12.5% usage across models).
+6. **TMA bulk-async orchestration with mbarrier** — cross-cutting; applies once you want movement to overlap with compute via the dedicated async engine instead of burning SM cycles on LSA loads. The other near-absent mechanism in Figure 5 (0% usage, every model).
+7. **Collective+compute fusion / stream overlap** — the "final boss" row: combine any of rows 2–6 with the surrounding matmul/softmax/reduction so communication hides behind independent compute. Empirically grounded — 36/87 (41%) of problems pair communication with real compute in the reference kernel, not a one-off (PKB Figure 4's GEMM+AllGather fusion is the worked example of the payoff).
 
 Each cell would be a small standalone kernel + a firing check — and PKB already has the substrate for the firing check built: its **communication-aware roofline** (`T_roof = max(FLOPs/P_peak, Bytes_mem/B_mem, Bytes_comm/B_comm)`, phase-aware, Appendix D) gives a per-phase utilization `U_i` that plays the exact role of Hawkeye's "per-row profiling counter." A cheap SASS/PTX grep (`cuobjdump | grep multimem` / `grep cp.async.bulk`) as a secondary check would confirm the *mechanism* fired, not just that utilization rose for some other reason.
 
@@ -53,7 +79,7 @@ Cross-workload reuse (Hawkeye's workspace) maps onto grouping PKB's 87 problems 
 
 ## What this would take to actually build
 
-- **Author ~6–10 minimal unit-test kernels**, one per (mechanism, strategy) cell that's not already implicit in the existing in-context example. [`kernelgen/solutions_ex_allreduce.py`](../ParallelKernelBench/kernelgen/solutions_ex_allreduce.py), [`solutions_new_allreduce_parallelkittens.py`](../ParallelKernelBench/kernelgen/solutions_new_allreduce_parallelkittens.py), and the sibling `alltoall` files are embryonic versions of exactly this pattern already living in the repo — Hawkeye's contribution would be formalizing them into a taxonomy with paired firing checks rather than one-off examples.
+- **Author ~7 minimal unit-test kernels**, one per row above. [`kernelgen/solutions_ex_allreduce.py`](../ParallelKernelBench/kernelgen/solutions_ex_allreduce.py), [`solutions_new_allreduce_parallelkittens.py`](../ParallelKernelBench/kernelgen/solutions_new_allreduce_parallelkittens.py), and the sibling `alltoall` files are embryonic versions of exactly this pattern already living in the repo — Hawkeye's contribution would be formalizing them into a taxonomy with paired firing checks rather than one-off examples. Given the gap analysis above, **rows 2 (all-gather pull-pattern) and 4 (ring P2P exchange) are the highest-value to write first** — they cover the two largest/least-represented problem buckets and have no existing example to build from, unlike all-reduce/all-to-all.
 - **Replace the static `prompts.toml` system prompt** with a retrieval step keyed on the problem's category (`utils/problem_id.py` already classifies problems) that injects only the relevant few taxonomy cells, not PKB's full 87-problem corpus or CUDA docs.
 - **Expose a firing-check tool call** to the agent mid-loop (roofline `U_i` + SASS grep), so it gets Hawkeye's "did the targeted optimization actually land" signal instead of only pass/fail correctness + wall-clock.
 - **Persist a per-bucket workspace** across `kernelgen/generate_kernel_agent.py` runs so solved NVLink-bound problems' compositions are available when tackling the next NVLink-bound problem.
